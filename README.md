@@ -1,11 +1,22 @@
 # Household Budget 3D
 
-Interactive household budget dashboard with a Power BI-style layout and 3D charts (three.js).
+Household budget app with a Power BI-style dashboard and 3D charts (three.js).
 Add income and expenses by voice or text, e.g. "I spent 450 on groceries yesterday".
 
 - 3D income vs expenses columns and spending donut
 - Budget vs actual per category
 - Voice/text commands: add entries, set budgets, ask questions, undo
-- Single file: `index.html` (needs internet for the three.js library)
+- Installs as an app and works offline
+- Backup file save/restore and CSV export
 
-Live version: https://claude.ai/artifact/Rsgu59GY9Eg7LZucsfPNNh
+## Install
+
+App address: https://glretief-ux.github.io/household-budget-3d/
+
+- **iPad / iPhone:** open it in Safari, tap Share, then **Add to Home Screen**.
+- **Windows:** open it in Edge or Chrome and click **Install app**.
+
+Entries are stored on each device only. To move them, use **Data → Save backup file**, then **Open backup file** on the other device.
+
+When changing files, bump `VERSION` in `sw.js`.
+three.js r128 is bundled under the MIT licence (`three.LICENSE.txt`).

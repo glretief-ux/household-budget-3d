@@ -2,7 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#11100f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Budget 3D">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
 <title>Household Budget 3D</title>
 <style>
 /* Layout idea: Power BI report canvas. Header with slicers, KPI cards, two 3D visuals, budget bars, transaction table, talk bar pinned at the bottom. */
@@ -123,6 +131,13 @@ tr.flash td{animation:fl 1.6s ease-out}
   .logo{display:none}
 }
 @media (prefers-reduced-motion:reduce){tr.flash td{animation:none}.mic.live::after{animation:none}}
+
+/* installed-app layout: keep clear of notches and the home indicator */
+header{padding-top:calc(10px + env(safe-area-inset-top));padding-left:calc(16px + env(safe-area-inset-left));padding-right:calc(16px + env(safe-area-inset-right))}
+.talk{padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+body{padding-bottom:calc(170px + env(safe-area-inset-bottom))}
+input[type=file]{display:none}
+@media (max-width:700px){header{position:static}}
 </style>
 </head>
 <body>
@@ -135,13 +150,18 @@ tr.flash td{animation:fl 1.6s ease-out}
   <div class="tools">
     <label for="cur" class="chip" style="border:0;background:none;padding:0">Currency</label>
     <select id="cur"><option>R</option><option>€</option><option>$</option><option>£</option></select>
+    <button class="btn primary" id="install" hidden>Install app</button>
     <details class="data">
       <summary class="btn">Data</summary>
       <div class="pop">
+        <button class="btn" id="savefile">Save backup file</button>
+        <button class="btn" id="openfile">Open backup file</button>
+        <input type="file" id="file" accept=".json,application/json">
+        <button class="btn" id="csv">Export to spreadsheet (CSV)</button>
         <button class="btn" id="copyb">Copy backup</button>
         <textarea id="backup" placeholder="Paste a backup here to restore" aria-label="Backup text"></textarea>
         <button class="btn" id="restore">Restore from text</button>
-        <small style="color:var(--muted)">Entries are saved in this browser. Copy a backup now and then.</small>
+        <small style="color:var(--muted)">Entries are saved on this device only. Save a backup file now and then.</small>
       </div>
     </details>
   </div>
@@ -190,7 +210,7 @@ tr.flash td{animation:fl 1.6s ease-out}
   <div class="sugg" id="sugg"></div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="three.min.js"></script>
 <script>
 (function(){
 'use strict';
@@ -316,8 +336,21 @@ function seed(){
   return {v:1,tx:tx,nextId:id,currency:'R',month:mkOf(today),sample:true,
     budgets:{Housing:10000,Groceries:4500,Utilities:1800,Transport:2500,Dining:1500,Health:1000,Insurance:1500,Entertainment:1200,Shopping:1500}};
 }
+function clean(s){
+  if(!s||!Array.isArray(s.tx))return null;
+  var tx=[],max=0,budgets={};
+  s.tx.forEach(function(t){
+    if(!t||!(+t.amount>0)||!/^\d{4}-\d{2}-\d{2}$/.test(t.date))return;
+    var type=t.type==='income'?'income':'expense',map=type==='income'?INC:EXP;
+    var id=+t.id>0?+t.id:max+1;max=Math.max(max,id);
+    tx.push({id:id,type:type,cat:Object.prototype.hasOwnProperty.call(map,t.cat)?t.cat:(type==='income'?'Other income':'Other'),note:String(t.note||'').slice(0,120),amount:+t.amount,date:t.date,sample:!!t.sample});
+  });
+  Object.keys(EXP).forEach(function(c){if(s.budgets&&+s.budgets[c]>0)budgets[c]=+s.budgets[c]});
+  return {v:1,tx:tx,nextId:Math.max(max+1,+s.nextId||1),currency:['R','€','$','£'].indexOf(s.currency)>=0?s.currency:'R',
+    month:/^\d{4}-\d{2}$/.test(s.month)?s.month:mkOf(new Date()),sample:!!s.sample,budgets:budgets};
+}
 function load(){
-  try{var s=JSON.parse(localStorage.getItem('hbudget3d'));if(s&&Array.isArray(s.tx))return s}catch(e){}
+  try{var s=clean(JSON.parse(localStorage.getItem('hbudget3d')));if(s)return s}catch(e){}
   return seed();
 }
 function save(){try{localStorage.setItem('hbudget3d',JSON.stringify(S))}catch(e){}}
@@ -699,14 +732,57 @@ $('#copyb').onclick=function(){
   var s=JSON.stringify(S);$('#backup').value=s;
   try{navigator.clipboard.writeText(s).then(function(){say('bot','Backup copied.')},function(){say('bot','Select the text in the box and copy it.')})}catch(e){say('bot','Select the text in the box and copy it.')}
 };
-$('#restore').onclick=function(){
-  try{var s=JSON.parse($('#backup').value);if(!s||!Array.isArray(s.tx))throw 0;S=s;commit();say('bot','Backup restored.')}catch(e){say('bot','That text is not a valid backup.')}
+function restoreFrom(text){
+  try{var s=clean(JSON.parse(text));if(!s)throw 0;S=s;lastIds=[];catFilter=null;commit();say('bot','Backup restored: '+s.tx.length+' entries.')}catch(e){say('bot','That is not a valid backup.')}
+}
+$('#restore').onclick=function(){restoreFrom($('#backup').value)};
+function download(name,type,text){
+  var file;try{file=new File([text],name,{type:type})}catch(e){}
+  var touch=window.matchMedia&&matchMedia('(pointer: coarse)').matches;
+  if(touch&&file&&navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file]}).catch(function(){});return}
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:type}));a.download=name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(a.href)},4000);
+}
+$('#savefile').onclick=function(){download('budget-backup-'+iso(new Date())+'.json','application/json',JSON.stringify(S))};
+$('#openfile').onclick=function(){$('#file').click()};
+$('#file').onchange=function(){var f=this.files[0];if(f)f.text().then(restoreFrom);this.value=''};
+$('#csv').onclick=function(){
+  var q=function(v){v=String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+  var rows=S.tx.slice().sort(function(a,b){return a.date<b.date?-1:1}).map(function(t){return [t.date,t.type,q(t.cat),q(t.note),t.amount].join(',')});
+  download('budget-'+iso(new Date())+'.csv','text/csv','\ufeffDate,Type,Category,Note,Amount\n'+rows.join('\n'));
 };
+
+/* install + offline */
+var deferred=null,inst=$('#install');
+window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();deferred=e;inst.hidden=false});
+window.addEventListener('appinstalled',function(){inst.hidden=true;say('bot','App installed.')});
+var standalone=navigator.standalone===true||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches);
+var isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+if(isIOS&&!standalone)inst.hidden=false;
+inst.onclick=function(){
+  if(deferred){deferred.prompt();deferred=null;inst.hidden=true;return}
+  say('bot','On iPad: open this page in Safari, tap Share, then "Add to Home Screen".');
+};
+if('serviceWorker' in navigator&&location.protocol.indexOf('http')===0)navigator.serviceWorker.register('sw.js').catch(function(){});
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(function(){});
 
 /* voice */
 var mic=$('#mic'),listening=false,dict=null,partialBase='';
+function wireBrowserMic(){
+  var SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return;
+  var rec=null,hint=input.placeholder;mic.hidden=false;
+  function off(){rec=null;mic.classList.remove('live');mic.setAttribute('aria-label','Start voice entry');input.placeholder=hint}
+  mic.onclick=function(){
+    if(rec){rec.stop();return}
+    var r=new SR(),finalText='',failed=false;r.lang=/^en/i.test(navigator.language)?navigator.language:'en-GB';r.interimResults=true;
+    r.onresult=function(e){var s='';for(var i=0;i<e.results.length;i++)s+=e.results[i][0].transcript;input.value=s;finalText=s};
+    r.onerror=function(e){failed=true;if(e.error!=='aborted'&&e.error!=='no-speech')say('bot','Voice is not available here. Tap the text box and use the microphone on your keyboard.')};
+    r.onend=function(){off();if(!failed&&finalText.trim()){input.value='';handle(finalText)}};
+    try{r.start();rec=r;mic.classList.add('live');mic.setAttribute('aria-label','Stop voice entry');input.placeholder='Listening… say what you earned or spent'}catch(e){off();say('bot','Voice could not start. You can still type.')}
+  };
+}
 function wireMic(){
-  if(!(window.claude&&claude.use))return;
+  if(!(window.claude&&claude.use))return wireBrowserMic();
   claude.use('dictation').then(function(d){
     if(!d)return;dict=d;mic.hidden=false;
     d.onPartial(function(e){input.value=e.text});
