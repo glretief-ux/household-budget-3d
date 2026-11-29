@@ -138,6 +138,13 @@ header{padding-top:calc(10px + env(safe-area-inset-top));padding-left:calc(16px 
 body{padding-bottom:calc(170px + env(safe-area-inset-bottom))}
 input[type=file]{display:none}
 @media (max-width:700px){header{position:static}}
+.sync{font-size:12px;color:var(--muted)}
+.sync[data-s="synced"]{color:var(--good)}
+.sync.warn{color:var(--warn)}
+details.data .pop{max-height:calc(100vh - 250px);overflow:auto}
+@media (max-width:700px){.tools{position:relative}details.data{position:static}details.data .pop{left:0;right:auto;top:calc(100% + 6px);width:min(340px,calc(100vw - 32px));max-height:calc(100vh - 330px)}}
+.pop input[type=text],.pop input[type=password]{width:100%;background:var(--canvas);border:1px solid var(--line);padding:8px;font-size:16px}
+.pop h3{margin:0;font-size:13px}
 </style>
 </head>
 <body>
@@ -148,12 +155,21 @@ input[type=file]{display:none}
   </div>
   <div class="slicers" id="slicers" role="group" aria-label="Month"></div>
   <div class="tools">
+    <span class="sync" id="sync" role="status">This device only</span>
     <label for="cur" class="chip" style="border:0;background:none;padding:0">Currency</label>
     <select id="cur"><option>R</option><option>€</option><option>$</option><option>£</option></select>
     <button class="btn primary" id="install" hidden>Install app</button>
     <details class="data">
       <summary class="btn">Data</summary>
       <div class="pop">
+        <h3>Sync across devices</h3>
+        <input type="text" id="ghrepo" placeholder="yourname/budget-data" aria-label="Private data repository" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <input type="password" id="ghtoken" placeholder="GitHub access key" aria-label="GitHub access key" autocomplete="off">
+        <button class="btn primary" id="ghconnect">Connect</button>
+        <button class="btn" id="ghnow" hidden>Sync now</button>
+        <button class="btn" id="ghoff" hidden>Disconnect this device</button>
+        <small style="color:var(--muted)">Use a private repository and a key limited to it. The key stays on this device.</small>
+        <h3>Backup</h3>
         <button class="btn" id="savefile">Save backup file</button>
         <button class="btn" id="openfile">Open backup file</button>
         <input type="file" id="file" accept=".json,application/json">
@@ -161,7 +177,7 @@ input[type=file]{display:none}
         <button class="btn" id="copyb">Copy backup</button>
         <textarea id="backup" placeholder="Paste a backup here to restore" aria-label="Backup text"></textarea>
         <button class="btn" id="restore">Restore from text</button>
-        <small style="color:var(--muted)">Entries are saved on this device only. Save a backup file now and then.</small>
+        <small style="color:var(--muted)">Save a backup file now and then. With sync on, restoring replaces entries on all connected devices.</small>
       </div>
     </details>
   </div>
@@ -211,6 +227,7 @@ input[type=file]{display:none}
 </div>
 
 <script src="three.min.js"></script>
+<script src="sync.js"></script>
 <script>
 (function(){
 'use strict';
@@ -226,7 +243,7 @@ var EXP={
  'Groceries':{c:'#01b8aa',re:/grocer|supermarket|woolworths|checkers|pick n pay|\bspar\b|shoprite|aldi|lidl|colruyt|delhaize|carrefour|food shop|market/},
  'Utilities':{c:'#f2c811',re:/electric|water|internet|wifi|fibre|fiber|phone|airtime|\bdata\b|\bgas\b|utilit|municipal|\brates\b|\bbill/},
  'Transport':{c:'#fe9666',re:/fuel|petrol|diesel|uber|bolt|taxi|\bbus\b|train|parking|\btoll|\bcar\b|licen[cs]e|flight|ticket/},
- 'Dining':{c:'#fd625e',re:/restaurant|dinner|lunch|coffee|takeaway|takeout|cafe|café|pizza|burger|breakfast|drinks|eating out|\bbar\b|\bpub\b/},
+ 'Dining':{c:'#fd625e',re:/dining|restaurant|dinner|lunch|coffee|takeaway|takeout|cafe|café|pizza|burger|breakfast|drinks|eating out|\bbar\b|\bpub\b/},
  'Health':{c:'#a66999',re:/doctor|pharmac|medicine|medical|dentist|hospital|chemist|clinic|gym|optom|glasses/},
  'Entertainment':{c:'#e66c37',re:/movie|cinema|netflix|spotify|subscription|concert|game|holiday|vacation|trip|entertain|dstv|stream|hobby/},
  'Education':{c:'#b58bff',re:/school|\bfees\b|tuition|\bbooks?\b|course|universit|college|uniform|stationery/},
@@ -349,12 +366,22 @@ function clean(s){
   return {v:1,tx:tx,nextId:Math.max(max+1,+s.nextId||1),currency:['R','€','$','£'].indexOf(s.currency)>=0?s.currency:'R',
     month:/^\d{4}-\d{2}$/.test(s.month)?s.month:mkOf(new Date()),sample:!!s.sample,budgets:budgets};
 }
-function load(){
-  try{var s=clean(JSON.parse(localStorage.getItem('hbudget3d')));if(s)return s}catch(e){}
-  return seed();
+var DEF=seed(),sampleTx=DEF.tx,raw=null,sync=null;
+try{raw=JSON.parse(localStorage.getItem('hbudget3d'))}catch(e){}
+if(raw&&raw.v===1){try{localStorage.setItem('hbudget3d_v1',JSON.stringify(raw))}catch(e){}raw=clean(raw)}
+var D=BudgetSync.load(raw,{currency:'R',budgets:DEF.budgets,month:mkOf(new Date())});
+/* S is what the screen shows; D is what gets saved and synced. Sample rows are never saved. */
+function refresh(){
+  var sample=!D.noSample&&!Object.keys(D.ent).length;
+  S={sample:sample,tx:sample?sampleTx:BudgetSync.view(D),currency:D.currency,budgets:D.budgets,month:D.month};
 }
-function save(){try{localStorage.setItem('hbudget3d',JSON.stringify(S))}catch(e){}}
-S=load();
+function save(){try{localStorage.setItem('hbudget3d',JSON.stringify(D))}catch(e){}}
+function removeTx(id){
+  if(S.sample)sampleTx=sampleTx.filter(function(x){return x.id!==id});
+  else BudgetSync.remove(D,id,Date.now());
+}
+function newest(a,b){return (b.at||b.id)>(a.at||a.id)?1:(b.at||b.id)<(a.at||a.id)?-1:0}
+refresh();
 var catFilter=null,typeFilter='all',flashId=null;
 
 /* ---------- derived ---------- */
@@ -423,13 +450,13 @@ function renderBudgets(){
 function renderTable(){
   var rows=S.tx.filter(function(t){
     return t.date.slice(0,7)===S.month&&(typeFilter==='all'||t.type===typeFilter)&&(!catFilter||t.cat===catFilter);
-  }).sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:b.id-a.id});
+  }).sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:newest(a,b)});
   var tb=$('#tbody');tb.innerHTML='';
   rows.forEach(function(t){
     var tr=document.createElement('tr');if(t.id===flashId)tr.className='flash';
     var dd=new Date(t.date+'T00:00:00').toLocaleDateString('en',{day:'numeric',month:'short'});
     tr.innerHTML='<td class="num">'+dd+'</td><td><span class="dot" style="background:'+CATCOL(t.cat)+'"></span>'+esc(t.cat)+'</td><td class="note">'+esc(t.note)+'</td><td class="r num '+(t.type==='income'?'in':'out')+'">'+(t.type==='income'?'+':'−')+money(t.amount)+'</td><td><button class="del" aria-label="Delete entry">×</button></td>';
-    tr.querySelector('.del').onclick=function(){S.tx=S.tx.filter(function(x){return x.id!==t.id});commit();say('bot','Deleted '+t.note+' ('+money(t.amount)+').')};
+    tr.querySelector('.del').onclick=function(){removeTx(t.id);commit();say('bot','Deleted '+t.note+' ('+money(t.amount)+').')};
     tb.appendChild(tr);
   });
   $('#txempty').hidden=rows.length>0;
@@ -457,7 +484,7 @@ function renderAll(){
   $('#sample').classList.toggle('on',!!S.sample&&S.tx.some(function(t){return t.sample}));
   if(bars)bars.rebuild();if(donut)donut.rebuild();
 }
-function commit(){save();renderAll()}
+function commit(){D.month=S.month;refresh();save();renderAll();if(sync)sync.changed()}
 
 /* ---------- 3D ---------- */
 var reduced=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -662,8 +689,8 @@ function answerQuery(t){
 function addEntries(list){
   var msgs=[];
   list.forEach(function(e){
-    var t={id:S.nextId++,type:e.type,cat:e.cat,note:e.note,amount:e.amount,date:e.date};
-    S.tx.push(t);lastIds.push(t.id);flashId=t.id;
+    var id=BudgetSync.add(D,e,Date.now());
+    lastIds.push(id);flashId=id;
     msgs.push((e.type==='income'?'+':'−')+money(e.amount)+' '+e.cat+(e.note&&e.note!==e.cat?' ('+e.note+')':'')+' · '+new Date(e.date+'T00:00:00').toLocaleDateString('en',{day:'numeric',month:'short'}));
   });
   var last=list[list.length-1];S.month=last.date.slice(0,7);catFilter=null;typeFilter='all';
@@ -688,20 +715,20 @@ async function handle(raw){
   var text=raw.trim();if(!text)return;
   say('you',text);
   var t=text.toLowerCase().replace(/[.!?]+$/,'').trim(),m;
-  if(pendingClear){pendingClear=false;if(/^(yes|yeah|yep|confirm|do it)/.test(t)){S.tx=[];S.sample=false;commit();return say('bot','All entries cleared.')}return say('bot','Okay, nothing was deleted.')}
+  if(pendingClear){pendingClear=false;if(/^(yes|yeah|yep|confirm|do it)/.test(t)){BudgetSync.clearAll(D,Date.now());D.noSample=true;sampleTx=[];commit();return say('bot','All entries cleared.')}return say('bot','Okay, nothing was deleted.')}
   if(/^(undo|delete last|remove last|cancel that|scratch that|delete that)/.test(t)){
-    var id=lastIds.pop();if(id===undefined&&S.tx.length)id=S.tx[S.tx.length-1].id;
+    var id=lastIds.pop();if(id===undefined&&S.tx.length)id=S.tx.slice().sort(newest)[0].id;
     var tx=S.tx.filter(function(x){return x.id===id})[0];
     if(!tx)return say('bot','There is nothing to undo.');
-    S.tx=S.tx.filter(function(x){return x.id!==id});commit();return say('bot','Removed '+tx.note+' ('+money(tx.amount)+').');
+    removeTx(id);commit();return say('bot','Removed '+tx.note+' ('+money(tx.amount)+').');
   }
   if(/(clear|remove|delete|hide) (the )?(sample|example|demo)|start fresh|start from scratch/.test(t)){
-    S.tx=S.tx.filter(function(x){return !x.sample});S.sample=false;commit();return say('bot','Sample data cleared. Tell me your first income or expense.');
+    D.noSample=true;sampleTx=[];commit();return say('bot','Sample data cleared. Tell me your first income or expense.');
   }
-  if(/(clear|delete|erase|reset) (everything|all)/.test(t)){pendingClear=true;return say('bot','This removes every entry. Say "yes" to confirm.')}
+  if(/(clear|delete|erase|reset) (everything|all)/.test(t)){pendingClear=true;return say('bot','This removes every entry, on all synced devices. Say "yes" to confirm.')}
   if(m=/(?:set|change|update|make|put)\s+(?:my\s+|the\s+)?(.+?)\s+budget\s+(?:to|at|as|of)\s+(.+)/.exec(t)||/budget\s+(?:for|on)\s+(.+?)\s+(?:is|to|at)\s+(.+)/.exec(t)){
     var a=parseAmount(m[2]),c=catOf(m[1],'expense');
-    if(a&&EXP[c]&&(c!=='Other'||/other/.test(m[1]))){S.budgets[c]=a.value;commit();return say('bot',c+' budget is now '+money(a.value)+' a month.')}
+    if(a&&EXP[c]&&(c!=='Other'||/other/.test(m[1]))){var nb=Object.assign({},D.budgets);nb[c]=a.value;BudgetSync.setSettings(D,D.currency,nb,Date.now());commit();return say('bot',c+' budget is now '+money(a.value)+' a month.')}
     return say('bot','I need a category and an amount, for example "set groceries budget to 5000".');
   }
   if(m=/^(?:show|go to|open|switch to|view|jump to)\s+(.+)/.exec(t)){
@@ -726,14 +753,18 @@ input.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefaul
 ['I spent 450 on groceries yesterday','Received 25000 salary','Paid rent 9500','Show October','How much did I spend on dining','Set dining budget to 2000','Undo'].forEach(function(s){
   var b=document.createElement('button');b.className='chip';b.textContent=s;b.onclick=function(){handle(s)};$('#sugg').appendChild(b);
 });
-$('#cur').onchange=function(){S.currency=this.value;commit()};
+$('#cur').onchange=function(){BudgetSync.setSettings(D,this.value,D.budgets,Date.now());commit()};
 $('#clearsample').onclick=function(){handle('clear sample data')};
 $('#copyb').onclick=function(){
-  var s=JSON.stringify(S);$('#backup').value=s;
+  var s=backupText();$('#backup').value=s;
   try{navigator.clipboard.writeText(s).then(function(){say('bot','Backup copied.')},function(){say('bot','Select the text in the box and copy it.')})}catch(e){say('bot','Select the text in the box and copy it.')}
 };
+function backupText(){return JSON.stringify({v:2,tx:S.sample?[]:S.tx,currency:D.currency,budgets:D.budgets})}
 function restoreFrom(text){
-  try{var s=clean(JSON.parse(text));if(!s)throw 0;S=s;lastIds=[];catFilter=null;commit();say('bot','Backup restored: '+s.tx.length+' entries.')}catch(e){say('bot','That is not a valid backup.')}
+  var s=null;try{s=JSON.parse(text)}catch(e){}
+  if(!BudgetSync.isBackup(s))return say('bot','That is not a valid backup.');
+  if(!window.confirm('Replace all entries with this backup'+(sync?', on all synced devices':'')+'?'))return;
+  BudgetSync.restore(D,s,Date.now());lastIds=[];catFilter=null;commit();say('bot','Backup restored: '+BudgetSync.view(D).length+' entries.');
 }
 $('#restore').onclick=function(){restoreFrom($('#backup').value)};
 function download(name,type,text){
@@ -743,7 +774,7 @@ function download(name,type,text){
   var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:type}));a.download=name;document.body.appendChild(a);a.click();a.remove();
   setTimeout(function(){URL.revokeObjectURL(a.href)},4000);
 }
-$('#savefile').onclick=function(){download('budget-backup-'+iso(new Date())+'.json','application/json',JSON.stringify(S))};
+$('#savefile').onclick=function(){download('budget-backup-'+iso(new Date())+'.json','application/json',backupText())};
 $('#openfile').onclick=function(){$('#file').click()};
 $('#file').onchange=function(){var f=this.files[0];if(f)f.text().then(restoreFrom);this.value=''};
 $('#csv').onclick=function(){
@@ -765,6 +796,42 @@ inst.onclick=function(){
 };
 if('serviceWorker' in navigator&&location.protocol.indexOf('http')===0)navigator.serviceWorker.register('sw.js').catch(function(){});
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(function(){});
+
+/* sync */
+var SYNCTEXT={off:'This device only',syncing:'Syncing\u2026',synced:'\u2713 Synced',offline:'Offline \u00b7 saved here',auth:'Key rejected',access:'Repository not found',denied:'Key cannot write',public:'Repository must be private',badfile:'Sync file unreadable'};
+var SYNCHELP={auth:'GitHub rejected the access key. Check it, or create a new one if it has expired.',access:'The key cannot see that repository. Check the name and that the key includes it.',denied:'The key needs Contents: Read and write permission.',public:'That repository is public. Use a private one for your budget.',badfile:'budget.json in that repository is not a budget sync file, so it was left alone.'};
+var lastStatus='off';
+function setSync(k){
+  var el=$('#sync');el.textContent=SYNCTEXT[k];el.setAttribute('data-s',k);
+  el.classList.toggle('warn',k!=='off'&&k!=='syncing'&&k!=='synced');
+  if(SYNCHELP[k]&&k!==lastStatus)say('bot',SYNCHELP[k]);
+  if(k!=='syncing')lastStatus=k;
+}
+function syncConfig(){try{var c=JSON.parse(localStorage.getItem('hbudget3d_gh'));if(c&&c.repo&&c.token)return c}catch(e){}return null}
+function startSync(){
+  if(sync){sync.stop();sync=null}
+  var c=syncConfig();
+  $('#ghnow').hidden=$('#ghoff').hidden=!c;
+  $('#ghconnect').textContent=c?'Update connection':'Connect';
+  if(!c){setSync('off');return}
+  $('#ghrepo').value=c.repo;
+  lastStatus='off';
+  sync=BudgetSync.connect(D,c,{change:function(){refresh();save();renderAll()},status:setSync});
+  sync.now();
+}
+$('#ghconnect').onclick=function(){
+  var old=syncConfig(),repo=$('#ghrepo').value.trim().replace(/^https:\/\/github\.com\//,'').replace(/(\.git|\/)$/,''),token=$('#ghtoken').value.trim()||(old&&old.token);
+  if(!BudgetSync.validRepo(repo))return say('bot','Enter the repository as yourname/budget-data.');
+  if(!token)return say('bot','Paste your GitHub access key.');
+  try{localStorage.setItem('hbudget3d_gh',JSON.stringify({repo:repo,token:token}))}catch(e){return say('bot','This browser would not save the key.')}
+  $('#ghtoken').value='';$('details.data').open=false;startSync();
+};
+$('#ghnow').onclick=function(){if(sync)sync.now()};
+$('#ghoff').onclick=function(){try{localStorage.removeItem('hbudget3d_gh')}catch(e){}$('#ghtoken').value='';startSync();say('bot','Sync is off on this device. Your entries are still here.')};
+function wake(){if(sync&&document.visibilityState==='visible')sync.now()}
+document.addEventListener('visibilitychange',wake);
+window.addEventListener('online',wake);
+setInterval(wake,30000);
 
 /* voice */
 var mic=$('#mic'),listening=false,dict=null,partialBase='';
@@ -801,10 +868,12 @@ function wireMic(){
 }
 
 bars=initBars();donut=initDonut();
+save();
 renderAll();
 requestAnimationFrame(loop);
 wireMic();
 say('bot','Tap the microphone and tell me what you earned or spent, or type it below.');
+startSync();
 })();
 </script>
 </body>
