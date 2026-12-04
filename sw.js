@@ -1,5 +1,5 @@
 /* Offline support. Network first so updates arrive; cache when offline. Bump VERSION on release. */
-const PREFIX = 'hbudget-', VERSION = PREFIX + 'v2';
+const PREFIX = 'hbudget-', VERSION = PREFIX + 'v3';
 const FILES = ['./', 'index.html', 'three.min.js', 'sync.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => e.waitUntil(
