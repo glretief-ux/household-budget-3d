@@ -827,6 +827,17 @@ $('#ghconnect').onclick=function(){
   $('#ghtoken').value='';$('details.data').open=false;startSync();
 };
 $('#ghnow').onclick=function(){if(sync)sync.now()};
+/* keep the Data menu on screen wherever the button wraps to */
+function fitMenu(){
+  var p=$('details.data .pop');p.style.transform='';
+  if(!$('details.data').open)return;
+  var r=p.getBoundingClientRect(),w=document.documentElement.clientWidth,dx=0;
+  if(r.right>w-8)dx=w-8-r.right;
+  if(r.left+dx<8)dx=8-r.left;
+  if(dx)p.style.transform='translateX('+dx+'px)';
+}
+$('details.data').addEventListener('toggle',fitMenu);
+window.addEventListener('resize',fitMenu);
 $('#ghoff').onclick=function(){try{localStorage.removeItem('hbudget3d_gh')}catch(e){}$('#ghtoken').value='';startSync();say('bot','Sync is off on this device. Your entries are still here.')};
 function wake(){if(sync&&document.visibilityState==='visible')sync.now()}
 document.addEventListener('visibilitychange',wake);
