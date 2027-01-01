@@ -50,7 +50,7 @@ header :focus-visible{outline-color:var(--lime)}
 .brand h1{font:700 20px/1.1 var(--head);margin:0;white-space:nowrap}
 .slicers{display:flex;gap:2px;flex:1;overflow-x:auto;scrollbar-width:none;margin:-4px;padding:4px}
 .slicers::-webkit-scrollbar{display:none}
-.slicers button{background:none;border:0;border-radius:8px;min-height:44px;padding:0 16px;color:var(--bandmuted);font-weight:500;white-space:nowrap}
+.slicers button{flex:none;background:none;border:0;border-radius:8px;min-height:44px;padding:0 16px;color:var(--bandmuted);font-weight:500;white-space:nowrap}
 .slicers button:hover{color:#fff;background:rgba(255,255,255,.1)}
 .slicers button[aria-pressed=true]{background:var(--lime);color:#06302a;font-weight:650}
 .tools{display:flex;gap:12px;align-items:center}
@@ -79,7 +79,7 @@ details.data .pop{position:absolute;right:0;top:calc(100% + 8px);width:min(360px
 .hero .l{color:var(--bandmuted);font-size:17px}
 .hero .big{font:700 clamp(46px,6.4vw,88px)/1 var(--head);letter-spacing:-.025em;margin:4px 0 10px;white-space:nowrap;word-spacing:.07em}
 .hero .big.neg{color:#ffb595}
-.hero .say{font-size:18px}
+.hero .say{font-size:18px}.hero .say b{font-weight:650;white-space:nowrap}.hero .say b.bad{color:#ffb595}
 .figs{display:grid;grid-template-columns:repeat(3,minmax(0,auto));justify-content:space-between;gap:16px 24px}
 .figs .v{font:650 clamp(26px,2.9vw,38px)/1.15 var(--head);letter-spacing:-.015em;white-space:nowrap;word-spacing:.08em}
 .figs .d{color:var(--bandmuted);font-size:15px;margin-top:2px}
@@ -231,9 +231,10 @@ tr.flash td{animation:fl 1.8s ease-out}
 
 <div class="hero">
   <div>
-    <div class="l" id="l-net">Left over</div>
+    <div class="l" id="l-net">Total available</div>
     <div class="big num" id="k-net">0</div>
-    <div class="say" id="d-net"></div>
+    <div class="say num" id="d-carry"></div>
+    <div class="say num" id="d-net"></div>
   </div>
   <div>
     <div class="split" id="split">
@@ -455,6 +456,8 @@ function totals(mk){
   });
   return {inc:inc,exp:exp,by:by};
 }
+/* Everything earned minus everything spent, from the first entry to the end of month mk. */
+function available(mk){return S.tx.reduce(function(n,t){return t.date.slice(0,7)>mk?n:n+(t.type==='income'?t.amount:-t.amount)},0)}
 function mLabel(mk,long){var d=new Date(+mk.slice(0,4),+mk.slice(5,7)-1,1);return d.toLocaleString('en',long?{month:'long',year:'numeric'}:{month:'short'})}
 function money(n){var neg=n<0;var s=Math.round(Math.abs(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g,' ');return (neg?'-':'')+S.currency+s}
 function compact(n){if(n>=1e6)return (n/1e6).toFixed(1)+'M';if(n>=1e4)return Math.round(n/1e3)+'k';if(n>=1e3)return (n/1e3).toFixed(1).replace('.0','')+'k';return String(Math.round(n))}
@@ -470,14 +473,16 @@ function delta(el,cur,prev,upGood){
   el.innerHTML='<b class="'+(good?'':'bad')+'">'+(pc>0?'Up ':'Down ')+Math.abs(pc).toFixed(Math.abs(pc)<10?1:0)+'%</b> on '+pm;
 }
 function renderKpis(){
-  var t=totals(S.month),p=totals(shiftMonth(S.month,-1)),net=t.inc-t.exp,big=$('#k-net');
-  $('#k-inc').textContent=money(t.inc);$('#k-exp').textContent=money(t.exp);big.textContent=money(net).replace('-','\u2212');
-  big.classList.toggle('neg',net<0);
-  $('#l-net').textContent=(net<0?'Overspent in ':'Left over in ')+mLabel(S.month,true);
+  var t=totals(S.month),p=totals(shiftMonth(S.month,-1)),net=t.inc-t.exp,avail=available(S.month),carry=available(shiftMonth(S.month,-1)),big=$('#k-net');
+  var signed=function(n){return money(n).replace('-','\u2212')},name=function(mk){return mLabel(mk,true).split(' ')[0]};
+  $('#k-inc').textContent=money(t.inc);$('#k-exp').textContent=money(t.exp);big.textContent=signed(avail);
+  big.classList.toggle('neg',Math.round(avail)<0);
+  $('#l-net').textContent='Total available, '+mLabel(S.month,true);
+  $('#d-carry').innerHTML=Math.round(carry)?'<b>'+signed(carry)+'</b> carried over from '+name(shiftMonth(S.month,-1)):'Nothing carried over from '+name(shiftMonth(S.month,-1));
   delta($('#d-inc'),t.inc,p.inc,true);delta($('#d-exp'),t.exp,p.exp,false);
   var rate=t.inc>0?net/t.inc*100:0,sp=t.inc>0?Math.min(100,t.exp/t.inc*100):0;
   $('#k-rate').textContent=rate.toFixed(0).replace('-','\u2212')+'%';$('#d-rate').textContent='Target 20%';
-  $('#d-net').textContent=!t.inc?(t.exp?'No income recorded this month':'Nothing recorded this month yet'):net<0?'Spending was higher than income':rate>=20?'You are above your 20% savings target':'Your target is to keep 20% of income';
+  $('#d-net').innerHTML=!t.inc&&!t.exp?'Nothing recorded in '+name(S.month)+' yet':'<b class="'+(net<0?'bad':'')+'">'+money(Math.abs(net))+'</b> '+(net<0?'overspent in ':'left over in ')+name(S.month);
   $('#split').hidden=!t.inc;
   $('#s-spent').style.width=sp+'%';$('#s-kept').hidden=sp>=100;$('#s-spent').hidden=!t.exp;
   $('#c-spent').textContent='Spent '+(t.inc?(t.exp/t.inc*100).toFixed(0):0)+'%';$('#c-kept').textContent=net>=0?'Kept '+rate.toFixed(0)+'%':'';
@@ -792,6 +797,9 @@ function monthFromText(t){
 }
 function answerQuery(t){
   if(!/^(how much|what|total|show me|tell me|am i|are we|did i|do i)/.test(t))return null;
+  if(/available|balance|carried over|do (i|we) have( in total| altogether| now)?$/.test(t)&&!/budget/.test(t)){
+    var am=monthFromText(t)||S.month;return 'Total available in '+mLabel(am,true)+': '+money(available(am))+'.';
+  }
   if(!/(spen|earn|income|left|saved|saving|budget|expens|cost)/.test(t))return null;
   var mk=monthFromText(t)||S.month,tt=totals(mk),lab=mLabel(mk,true);
   if(/over budget|budget/.test(t)&&!/set/.test(t)){
